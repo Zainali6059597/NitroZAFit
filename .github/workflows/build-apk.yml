@@ -1,0 +1,58 @@
+name: Build APK
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack uploaded zip
+        run: |
+          for z in *.zip; do
+            [ -f "$z" ] && unzip -o "$z" && echo "Unpacked $z"
+          done
+          true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm install
+      - run: npx cap add android
+      - name: Native icon switcher
+        run: |
+          mkdir -p android/app/src/main/java/com/zain/nitrozafit
+          cp native/*.java android/app/src/main/java/com/zain/nitrozafit/
+          python3 scripts/patch_manifest.py
+      - name: Make icons
+        run: |
+          sudo apt-get install -y fonts-dejavu-extra
+          pip install pillow
+          python3 icons/make_icons.py
+      - name: Install icon
+        run: cp -r icons/res/. android/app/src/main/res/
+      - run: npx cap sync android
+      - name: Add notification permissions
+        run: |
+          sed -i '0,/<application/s##<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+      - name: Build debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nitrozafit-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk NITROZAFIT.apk
+          gh release create "v${{ github.run_number }}" NITROZAFIT.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NITROZAFIT build ${{ github.run_number }}" --notes "Auto-built APK from commit ${{ github.sha }}" --latest
